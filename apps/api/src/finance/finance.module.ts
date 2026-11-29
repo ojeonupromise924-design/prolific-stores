@@ -4,6 +4,7 @@ import { FinanceService } from './finance.service';
 import { PrismaModule } from '../prisma/prisma.module';
 import { CommissionService } from './commissions/commission.service';
 import { SettlementService } from './settlements/settlement.service';
+import { AuditModule } from './audit/audit.module';
 
 /**
  * The core of the money layer: the double-entry ledger, commission
@@ -15,7 +16,7 @@ import { SettlementService } from './settlements/settlement.service';
  * They are wired at the AppModule level instead.
  */
 @Module({
-  imports: [PrismaModule],
+  imports: [PrismaModule, AuditModule],
   controllers: [FinanceController],
   providers: [FinanceService, CommissionService, SettlementService],
   exports: [FinanceService, CommissionService, SettlementService],

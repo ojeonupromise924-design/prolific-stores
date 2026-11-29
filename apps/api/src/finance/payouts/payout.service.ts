@@ -847,6 +847,125 @@ export class PayoutService {
     return batch;
   }
 
+  /**
+   * Approve a single PENDING payout → APPROVED.
+   *
+   * Individual payouts are normally approved en masse when their batch is
+   * approved. This exists for the case where a single payout needs to be
+   * held back from a batch that is otherwise ready to go.
+   */
+  async approveSinglePayout(payoutId: string, actorId?: string) {
+    const payout = await this.prisma.sellerPayout.findUnique({
+      where: { id: payoutId },
+    });
+    if (!payout) throw new NotFoundException('Payout not found');
+    if (payout.status !== 'PENDING') {
+      throw new BadRequestException(
+        `Payout ${payout.reference} is in ${payout.status} status`,
+      );
+    }
+
+    await this.prisma.sellerPayout.update({
+      where: { id: payoutId },
+      data: { status: 'APPROVED' },
+    });
+
+    await this.audit.log({
+      actorId,
+      action: 'PAYOUT_APPROVE',
+      entityType: 'SellerPayout',
+      entityId: payoutId,
+      after: { status: 'APPROVED' },
+    });
+  }
+
+  /**
+   * Process a single APPROVED payout. The batch-level process() is the
+   * normal path; this is the per-payout trigger used by the UI.
+   *
+   * It finds the payout's batch and delegates to process(), which handles
+   * idempotency, recipient resolution, and provider submission.
+   */
+  async processSinglePayout(payoutId: string, actorId?: string) {
+    const payout = await this.prisma.sellerPayout.findUnique({
+      where: { id: payoutId },
+      select: { batchId: true, reference: true, status: true },
+    });
+    if (!payout) throw new NotFoundException('Payout not found');
+    if (payout.status !== 'APPROVED') {
+      throw new BadRequestException(
+        `Payout ${payout.reference} must be APPROVED before processing (current: ${payout.status})`,
+      );
+    }
+    if (!payout.batchId) {
+      throw new BadRequestException(
+        `Payout ${payout.reference} has no batch — it cannot be processed`,
+      );
+    }
+
+    return this.process(payout.batchId, actorId);
+  }
+
+  /**
+   * Cancel a PENDING payout. Money is returned to the seller's available
+   * bucket. Cancellation is audited and requires a reason.
+   */
+  async cancelPayout(payoutId: string, reason: string, actorId?: string) {
+    const payout = await this.prisma.sellerPayout.findUnique({
+      where: { id: payoutId },
+    });
+    if (!payout) throw new NotFoundException('Payout not found');
+    if (payout.status !== 'PENDING') {
+      throw new BadRequestException(
+        `Payout ${payout.reference} is in ${payout.status} status — only PENDING payouts can be cancelled`,
+      );
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.sellerPayout.update({
+        where: { id: payoutId },
+        data: { status: 'CANCELLED', failureReason: reason },
+      });
+      // Money that was reserved goes back to available.
+      await tx.sellerBalance.update({
+        where: { sellerId: payout.sellerId },
+        data: { availableAmount: { increment: payout.amount } },
+      });
+    });
+
+    await this.audit.log({
+      actorId,
+      action: 'PAYOUT_CANCEL',
+      entityType: 'SellerPayout',
+      entityId: payoutId,
+      after: { status: 'CANCELLED', reason },
+    });
+  }
+
+  /**
+   * Retry a FAILED payout. The batch-level process() is idempotent — it
+   * filters out payouts that are already COMPLETED or CANCELLED, so a
+   * retry simply re-submits the failed payout to the provider.
+   */
+  async retryPayout(payoutId: string, actorId?: string) {
+    const payout = await this.prisma.sellerPayout.findUnique({
+      where: { id: payoutId },
+    });
+    if (!payout) throw new NotFoundException('Payout not found');
+    if (payout.status !== 'FAILED') {
+      throw new BadRequestException(
+        `Payout ${payout.reference} is in ${payout.status} status — only FAILED payouts can be retried`,
+      );
+    }
+    if (!payout.batchId) {
+      throw new BadRequestException(
+        `Payout ${payout.reference} has no batch — it cannot be retried`,
+      );
+    }
+
+    return this.process(payout.batchId, actorId);
+  }
+
   async getSellerPayouts(sellerId: string) {
     return this.prisma.sellerPayout.findMany({
       where: { sellerId },
@@ -877,5 +996,72 @@ export class PayoutService {
         error instanceof Error ? error.stack : String(error),
       );
     }
+  }
+
+  async listSinglePayouts(filters: {
+    status?: string;
+    page?: number;
+    limit?: number;
+  }) {
+    const page = filters.page ?? 1;
+    const limit = filters.limit ?? 50;
+    const where = filters.status
+      ? { status: filters.status as Prisma.SellerPayoutWhereInput['status'] }
+      : {};
+
+    const [data, total] = await this.prisma.$transaction([
+      this.prisma.sellerPayout.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip: (page - 1) * limit,
+        take: limit,
+        include: {
+          seller: {
+            select: {
+              id: true,
+              businessName: true,
+              bankName: true,
+              accountName: true,
+            },
+          },
+          batch: {
+            select: { id: true, reference: true, status: true },
+          },
+          settlements: {
+            select: {
+              settlementId: true,
+              amount: true,
+              settlement: {
+                select: {
+                  id: true,
+                  orderId: true,
+                  netAmount: true,
+                  status: true,
+                },
+              },
+            },
+          },
+          attempts: { orderBy: { createdAt: 'desc' } },
+        },
+      }),
+      this.prisma.sellerPayout.count({ where }),
+    ]);
+
+    const summary = await this.prisma.sellerPayout.aggregate({
+      where,
+      _sum: { amount: true },
+      _count: true,
+    });
+
+    return {
+      data,
+      summary: {
+        totalAmount: Number(summary._sum.amount ?? 0),
+        completedAmount: 0,
+        pendingAmount: 0,
+        sellersPaid: summary._count,
+      },
+      meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
+    };
   }
 }

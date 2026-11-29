@@ -405,6 +405,7 @@ model Reconciliation {
   createdAt           DateTime             @default(now())
 
   items ReconciliationItem[]
+  records ReconciliationRecord[]   // ← ADD THIS LINE
 
   @@index([provider, reconciliationDate])
   @@index([status])
@@ -428,6 +429,98 @@ model ReconciliationItem {
   @@index([reconciliationId])
   @@index([status])
 }
+
+/// Extended reconciliation record: tracks three-way matching, assignment,
+/// notes, resolution and escalation. Replaces the bare item model for new flows.
+model ReconciliationRecord {
+  id                 String   @id @default(uuid())
+  reconciliationId   String
+  internalReference  String?
+  providerReference  String?
+  bankReference      String?
+  source             String?            // PAYSTACK | BANK | LEDGER
+  transactionType    String?
+  expectedAmount     Decimal?           @db.Decimal(18, 2)
+  actualAmount       Decimal?           @db.Decimal(18, 2)
+  difference         Decimal?           @db.Decimal(18, 2)
+  exceptionType      String?            // FEE_MISMATCH | MISSING_BANK_CREDIT | DUPLICATE | TIMING | AMOUNT_MISMATCH | REFERENCE
+  age                String?
+  assignedTo         String?
+  assignedBy         String?
+  assignedAt         DateTime?
+  status             String             @default("UNMATCHED") // MATCHED | PARTIALLY_MATCHED | UNMATCHED | NEEDS_REVIEW | PENDING | SKIPPED | RESOLVED
+  skipReason         String?
+  resolutionCategory String?
+  resolutionNote     String?
+  resolvedBy         String?
+  resolvedAt         DateTime?
+  escalationReason   String?
+  escalatedBy        String?
+  escalatedAt        DateTime?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  reconciliation Reconciliation @relation(fields: [reconciliationId], references: [id])
+  notes          ReconciliationNote[]   // ← ADD THIS LINE
+  matches        ReconciliationMatch[]  // ← ADD THIS LINE
+
+  @@index([reconciliationId])
+  @@index([status])
+  @@index([internalReference])
+  @@index([assignedTo])
+}
+
+model ReconciliationNote {
+  id              String   @id @default(uuid())
+  recordId        String
+  authorId        String?
+  note            String
+  attachmentUrl   String?
+  createdAt       DateTime @default(now())
+
+  record ReconciliationRecord @relation(fields: [recordId], references: [id])
+
+  @@index([recordId])
+}
+
+model ReconciliationMatch {
+  id               String   @id @default(uuid())
+  recordId         String
+  method           String   // AUTOMATIC | MANUAL
+  internalReference String?
+  providerReference String?
+  bankReference     String?
+  matchedBy        String?
+  matchedAt        DateTime @default(now())
+  reason           String?
+
+  record ReconciliationRecord @relation(fields: [recordId], references: [id])
+
+  @@index([recordId])
+  @@unique([internalReference, providerReference, bankReference])
+}
+
+model StatementImport {
+  id            String   @id @default(uuid())
+  source        String   // BANK | PROVIDER
+  provider      String?
+  periodStart   DateTime?
+  periodEnd     DateTime?
+  fileName      String
+  fileSize      Int?
+  recordCount   Int      @default(0)
+  importedCount Int      @default(0)
+  duplicateCount Int     @default(0)
+  errorCount    Int      @default(0)
+  status        String   @default("PENDING") // PENDING | PROCESSING | COMPLETED | FAILED
+  errors        String?
+  importedBy    String?
+  createdAt     DateTime @default(now())
+
+  @@index([source, provider])
+  @@index([status])
+}
+
 
 /// Immutable trail of financial actions. No updatedAt — entries are never edited.
 model AuditLog {
@@ -867,4 +960,50 @@ enum PayoutStatus {
   COMPLETED
   FAILED
   REVERSED
+  CANCELLED
+}
+
+enum ReportStatus {
+  PROCESSING
+  READY
+  FAILED
+  ARCHIVED
+}
+
+/// A generated finance report artefact. Deleting or archiving a report here
+/// never touches FinancialTransaction / LedgerEntry — this table only holds
+/// the rendered output and its metadata.
+model GeneratedReport {
+  id           String       @id @default(uuid())
+  reportType   String // SALES | PAYOUT | REFUND | WALLET | RECONCILIATION | LEDGER
+  title        String
+  status       ReportStatus @default(PROCESSING)
+  /// STANDARD | SENSITIVE — SENSITIVE reports contain seller/customer detail
+  /// and may only be shared by a SUPER_ADMIN.
+  sensitivity  String       @default("STANDARD")
+  format       String       @default("CSV")
+  periodStart  DateTime?
+  periodEnd    DateTime?
+  filters      Json?
+  /// Pre-computed figures rendered by the report viewer.
+  summary      Json?
+  /// CSV body — the downloadable artefact.
+  content      String?      @db.Text
+  rowCount     Int          @default(0)
+  errorMessage String?
+  generatedBy  String?
+  generatedAt  DateTime?
+  shareToken   String?      @unique
+  version      Int          @default(1)
+  /// Every version in a regeneration chain shares one rootId.
+  rootId       String?
+  archivedAt   DateTime?
+  deletedAt    DateTime?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  @@index([reportType])
+  @@index([status])
+  @@index([rootId])
+  @@index([createdAt])
 }

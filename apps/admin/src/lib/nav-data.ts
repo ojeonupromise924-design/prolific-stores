@@ -1,9 +1,9 @@
 import type { LucideIcon } from 'lucide-react';
 import {
-  LayoutDashboard, Store, ShoppingBag,
-  CreditCard, Wallet, Percent, Truck, RotateCcw, ShieldAlert,
-  UserCog, Megaphone, FileText, Star, ShieldCheck, AlertTriangle,
-  BarChart3, Sparkles, Settings,
+  LayoutDashboard, Store, ShoppingBag, CreditCard, Wallet, Percent,
+  Truck, RotateCcw, ShieldAlert, UserCog, Megaphone, FileText, Star,
+  ShieldCheck, AlertTriangle, BarChart3, Sparkles, Settings, BookOpen,
+  Landmark,
 } from 'lucide-react';
 
 export interface NavLink {
@@ -16,6 +16,20 @@ export interface NavLink {
 
 export const NAV_SECTIONS: NavLink[] = [
   { label: 'Overview', href: '/', icon: LayoutDashboard, enabled: true },
+  {
+    label: 'Finance', icon: BookOpen, enabled: true,
+    children: [
+      { label: 'Overview', href: '/finance', enabled: true },
+      { label: 'Transactions', href: '/finance/transactions', enabled: true },
+      { label: 'Ledger', href: '/finance/ledger', enabled: true },
+      { label: 'Settlements', href: '/finance/settlements', enabled: true },
+      { label: 'Payouts', href: '/finance/payouts', enabled: true },
+      { label: 'Refunds', href: '/finance/refunds', enabled: true },
+      { label: 'Wallets', href: '/finance/wallets', enabled: true },
+      { label: 'Reconciliation', href: '/finance/reconciliation', enabled: true },
+      { label: 'Reports', href: '/finance/reports', enabled: true },
+    ],
+  },
   {
     label: 'Marketplace', icon: Store, enabled: true,
     children: [

@@ -48,7 +48,8 @@ export class RefundController {
   @Post()
   request(
     @Request() req: AuthenticatedRequest,
-    @Body() body: {
+    @Body()
+    body: {
       orderId: string;
       amount: string;
       reason: string;
@@ -63,15 +64,12 @@ export class RefundController {
   }
 
   @Post(':id/start-review')
-  startReview(@Param('id') id: string, @Request() req: AuthenticatedRequest) {
-    return this.refundService.startReview(id, req.user.id);
+  startReview(@Param('id') id: string) {
+    return this.refundService.startReview(id);
   }
 
   @Post(':id/approve')
-  approve(
-    @Param('id') id: string,
-    @Request() req: AuthenticatedRequest,
-  ) {
+  approve(@Param('id') id: string, @Request() req: AuthenticatedRequest) {
     return this.refundService.approve(id, req.user.id, req.user.role);
   }
 
@@ -85,8 +83,13 @@ export class RefundController {
   }
 
   @Post(':id/cancel')
-  cancel(@Param('id') id: string, @Request() req: AuthenticatedRequest) {
-    return this.refundService.cancel(id, req.user.id);
+  cancel(@Param('id') id: string) {
+    return this.refundService.cancel(id);
+  }
+
+  @Post(':id/retry')
+  retry(@Param('id') id: string, @Request() req: AuthenticatedRequest) {
+    return this.refundService.retry(id, req.user.id);
   }
 
   @Post(':id/execute')

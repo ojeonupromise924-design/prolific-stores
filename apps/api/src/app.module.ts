@@ -29,6 +29,7 @@ import { AuditModule } from './finance/audit/audit.module';
 import { PayoutModule } from './finance/payouts/payout.module';
 import { RefundModule } from './finance/refunds/refund.module';
 import { ReconciliationModule } from './finance/reconciliation/reconciliation.module';
+import { ReportsModule } from './finance/reports/reports.module';
 
 @Module({
   imports: [
@@ -61,6 +62,7 @@ import { ReconciliationModule } from './finance/reconciliation/reconciliation.mo
     PayoutModule,
     RefundModule,
     ReconciliationModule,
+    ReportsModule,
   ],
 
   controllers: [AppController],

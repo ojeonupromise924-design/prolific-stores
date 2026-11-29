@@ -1,9 +1,15 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { Prisma } from '@prisma/client';
 import { Decimal } from '@prisma/client/runtime/library';
 import { CommissionService } from '../commissions/commission.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
 
 export interface OrderSplit {
   itemsTotal: Decimal;
@@ -28,6 +34,7 @@ export class SettlementService {
   constructor(
     private readonly commissionService: CommissionService,
     private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
   ) {}
 
   /**
@@ -245,5 +252,148 @@ export class SettlementService {
         },
       });
     }
+  }
+  /**
+   * Approve a PENDING settlement → ELIGIBLE.
+   *
+   * This is a manual override of the automatic promotion that normally
+   * happens when an order is delivered. It moves the money from the
+   * seller's pending bucket into their available bucket.
+   *
+   * Approving a settlement does NOT pay the seller. Only the payout
+   * workflow confirms successful payment.
+   */
+  async approveSettlement(id: string, actorId?: string): Promise<void> {
+    const settlement = await this.prisma.sellerSettlement.findUnique({
+      where: { id },
+    });
+    if (!settlement) {
+      throw new NotFoundException(`Settlement ${id} not found`);
+    }
+    if (settlement.status !== 'PENDING') {
+      throw new BadRequestException(
+        `Cannot approve settlement in ${settlement.status} status`,
+      );
+    }
+
+    await this.prisma.sellerSettlement.update({
+      where: { id },
+      data: { status: 'ELIGIBLE', eligibleAt: new Date() },
+    });
+
+    await this.prisma.sellerBalance.update({
+      where: { sellerId: settlement.sellerId },
+      data: {
+        pendingAmount: { decrement: settlement.netAmount },
+        availableAmount: { increment: settlement.netAmount },
+      },
+    });
+    await this.audit.log({
+      actorId,
+      action: 'SETTLEMENT_APPROVE',
+      entityType: 'SellerSettlement',
+      entityId: id,
+      after: { status: 'ELIGIBLE' },
+    });
+  }
+
+  /**
+   * Place a settlement on hold. The reason is recorded in the audit log
+   * (the settlement model has no hold-reason column — the trail is the
+   * source of truth for why).
+   */
+  async placeOnHold(
+    id: string,
+    reason: string,
+    actorId?: string,
+  ): Promise<void> {
+    const settlement = await this.prisma.sellerSettlement.findUnique({
+      where: { id },
+    });
+    if (!settlement) {
+      throw new NotFoundException(`Settlement ${id} not found`);
+    }
+    if (settlement.status === 'ON_HOLD') {
+      throw new BadRequestException('Settlement is already on hold');
+    }
+    if (settlement.status === 'COMPLETED') {
+      throw new BadRequestException(
+        'Cannot place a completed settlement on hold',
+      );
+    }
+
+    await this.prisma.sellerSettlement.update({
+      where: { id },
+      data: { status: 'ON_HOLD' },
+    });
+
+    await this.audit.log({
+      actorId,
+      action: 'SETTLEMENT_HOLD',
+      entityType: 'SellerSettlement',
+      entityId: id,
+      after: { status: 'ON_HOLD', reason },
+    });
+  }
+
+  /** Release a settlement from hold → ELIGIBLE. */
+  async releaseFromHold(id: string, actorId?: string): Promise<void> {
+    const settlement = await this.prisma.sellerSettlement.findUnique({
+      where: { id },
+    });
+    if (!settlement) {
+      throw new NotFoundException(`Settlement ${id} not found`);
+    }
+    if (settlement.status !== 'ON_HOLD') {
+      throw new BadRequestException('Settlement is not on hold');
+    }
+
+    await this.prisma.sellerSettlement.update({
+      where: { id },
+      data: { status: 'ELIGIBLE' },
+    });
+
+    await this.audit.log({
+      actorId,
+      action: 'SETTLEMENT_RELEASE_HOLD',
+      entityType: 'SellerSettlement',
+      entityId: id,
+      after: { status: 'ELIGIBLE' },
+    });
+  }
+
+  /**
+   * Return a FAILED settlement to ELIGIBLE so the payout engine can
+   * retry it. Requires a reason — the failure is investigated first.
+   */
+  async returnToEligible(
+    id: string,
+    reason: string,
+    actorId?: string,
+  ): Promise<void> {
+    const settlement = await this.prisma.sellerSettlement.findUnique({
+      where: { id },
+    });
+    if (!settlement) {
+      throw new NotFoundException(`Settlement ${id} not found`);
+    }
+    if (settlement.status !== 'FAILED') {
+      throw new BadRequestException(
+        'Only failed settlements can be returned to eligible',
+      );
+    }
+
+    await this.prisma.sellerSettlement.update({
+      where: { id },
+      data: { status: 'ELIGIBLE' },
+    });
+
+    await this.audit.log({
+      actorId,
+      action: 'SETTLEMENT_RETURN_TO_ELIGIBLE',
+      entityType: 'SellerSettlement',
+      entityId: id,
+      after: { status: 'ELIGIBLE', reason },
+    });
   }
 }

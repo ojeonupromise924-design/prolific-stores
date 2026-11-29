@@ -54,7 +54,12 @@ export class RefundService {
     amount: Decimal | number | string;
     reason: string;
     requestedById?: string;
-  }): Promise<{ id: string; reference: string; status: string; amount: number }> {
+  }): Promise<{
+    id: string;
+    reference: string;
+    status: string;
+    amount: number;
+  }> {
     const amount = new Decimal(params.amount);
 
     if (amount.lessThanOrEqualTo(0)) {
@@ -76,7 +81,12 @@ export class RefundService {
 
     // Never allow refunding more than was paid.
     const alreadyRefunded = await this.prisma.refund.aggregate({
-      where: { orderId: params.orderId, status: { in: ['REQUESTED', 'REVIEWING', 'APPROVED', 'PROCESSING', 'COMPLETED'] } },
+      where: {
+        orderId: params.orderId,
+        status: {
+          in: ['REQUESTED', 'REVIEWING', 'APPROVED', 'PROCESSING', 'COMPLETED'],
+        },
+      },
       _sum: { amount: true },
     });
 
@@ -121,7 +131,7 @@ export class RefundService {
   }
 
   /** Moves a request into review, ready for a decision. */
-  async startReview(refundId: string, actorId: string) {
+  async startReview(refundId: string) {
     const refund = await this.getRefund(refundId);
 
     if (refund.status !== 'REQUESTED') {
@@ -159,7 +169,8 @@ export class RefundService {
 
     // Attach the order total so the rejection reason can be surfaced if needed
     // and the reviewer can see why this refund applies to this order.
-    if (!refund.order) throw new NotFoundException('Refund is not linked to an order');
+    if (!refund.order)
+      throw new NotFoundException('Refund is not linked to an order');
 
     const updated = await this.prisma.refund.update({
       where: { id: refundId },
@@ -208,7 +219,7 @@ export class RefundService {
     return updated;
   }
 
-  async cancel(refundId: string, actorId: string) {
+  async cancel(refundId: string) {
     const refund = await this.getRefund(refundId);
 
     if (!['REQUESTED', 'REVIEWING'].includes(refund.status)) {
@@ -221,6 +232,27 @@ export class RefundService {
       where: { id: refundId },
       data: { status: 'CANCELLED' },
     });
+  }
+
+  /**
+   * Retries a FAILED refund. Resets to APPROVED then executes.
+   * The execute() method's idempotency key prevents duplicate provider requests.
+   */
+  async retry(refundId: string, actorId: string) {
+    const refund = await this.getRefund(refundId);
+
+    if (refund.status !== 'FAILED') {
+      throw new BadRequestException(
+        `Only a FAILED refund can be retried (current: ${refund.status})`,
+      );
+    }
+
+    await this.prisma.refund.update({
+      where: { id: refundId },
+      data: { status: 'APPROVED', failureReason: null },
+    });
+
+    return this.execute(refundId, actorId);
   }
 
   /**
@@ -382,8 +414,7 @@ export class RefundService {
         where: { id: refundId },
         data: {
           status: 'FAILED',
-          failureReason:
-            error instanceof Error ? error.message : String(error),
+          failureReason: error instanceof Error ? error.message : String(error),
         },
       });
 
@@ -523,7 +554,14 @@ export class RefundService {
             select: {
               id: true,
               total: true,
-              user: { select: { id: true, firstName: true, lastName: true, email: true } },
+              user: {
+                select: {
+                  id: true,
+                  firstName: true,
+                  lastName: true,
+                  email: true,
+                },
+              },
             },
           },
         },
@@ -547,10 +585,19 @@ export class RefundService {
             total: true,
             subtotal: true,
             shippingFee: true,
-            user: { select: { id: true, firstName: true, lastName: true, email: true } },
+            user: {
+              select: {
+                id: true,
+                firstName: true,
+                lastName: true,
+                email: true,
+              },
+            },
           },
         },
-        payment: { select: { id: true, amount: true, status: true, paystackRef: true } },
+        payment: {
+          select: { id: true, amount: true, status: true, paystackRef: true },
+        },
         financialTransaction: {
           include: { ledgerEntries: true },
         },
