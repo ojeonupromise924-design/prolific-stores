@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useAuthStore } from '../../../../store/auth-store';
+import { listAuditLogs } from '../../../../lib/finance';
 
 import {
   getTrialBalance,
@@ -89,12 +90,16 @@ export default function LedgerPage() {
   const [transactions, setTransactions] = useState<FinanceTransaction[]>([]);
   const [selectedEntry, setSelectedEntry] = useState<LedgerEntryRow | null>(null);
   const [selectedTx, setSelectedTx] = useState<FinanceTransaction | null>(null);
+  const [auditLogs] = useState<Array<{ action?: string; actor?: string; createdAt?: string; details?: Record<string, unknown> }>>([]);
+  const [auditOpen, setAuditOpen] = useState(false);
+  const [discrepancyEntry, setDiscrepancyEntry] = useState<LedgerEntryRow | null>(null);
   const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(false);
   const [search, setSearch] = useState('');
   const [accountFilter, setAccountFilter] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [dateRange, setDateRange] = useState('30');
 
   useEffect(() => {
     let cancelled = false;
@@ -110,8 +115,17 @@ export default function LedgerPage() {
   }, [accessToken]);
 
   const entries = computeRunningBalance(flattenEntries(transactions));
+  const rangeStart = dateRange === 'all' ? null : new Date();
+if (rangeStart && dateRange !== 'all') {
+  if (dateRange === '7') rangeStart.setDate(rangeStart.getDate() - 7);
+  else if (dateRange === '30') rangeStart.setDate(rangeStart.getDate() - 30);
+  else if (dateRange === '90') rangeStart.setDate(rangeStart.getDate() - 90);
+}
+const filteredByDate = dateRange === 'all'
+  ? entries
+  : entries.filter((e) => rangeStart && new Date(e.date) >= rangeStart);
 
-  const filtered = entries.filter((entry) => {
+  const filtered = filteredByDate.filter((entry) => {
     const q = search.trim().toLowerCase();
     const matchesSearch =
       !q ||
@@ -170,11 +184,16 @@ export default function LedgerPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <div className="relative">
-            <select className="appearance-none rounded-lg border border-slate-200 bg-white px-3 py-1.5 pr-8 text-sm text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-violet-200">
-              <option>Last 7 days</option>
-              <option>Last 30 days</option>
-              <option>This month</option>
+                    <div className="relative">
+            <select
+              value={dateRange}
+              onChange={(e) => setDateRange(e.target.value)}
+              className="appearance-none rounded-lg border border-slate-200 bg-white px-3 py-1.5 pr-8 text-sm text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-violet-200"
+            >
+              <option value="7">Last 7 days</option>
+              <option value="30">Last 30 days</option>
+              <option value="90">Last 90 days</option>
+              <option value="all">All time</option>
             </select>
             <Calendar size={14} className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-slate-400" />
           </div>
@@ -572,6 +591,103 @@ export default function LedgerPage() {
           </div>
         </div>
       )}
+
+      {/* Audit history modal */}
+      {auditOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            className="absolute inset-0 bg-black/40 backdrop-blur-sm"
+            onClick={() => setAuditOpen(false)}
+          />
+          <div className="relative w-full max-w-3xl max-h-[80vh] overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-2xl">
+            <div className="sticky top-0 flex items-center justify-between border-b border-slate-100 bg-white px-5 py-4">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Audit History</h3>
+                <p className="text-xs text-slate-500 font-mono">{selectedEntry?.reference ?? '—'}</p>
+              </div>
+              <button
+                onClick={() => setAuditOpen(false)}
+                className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 transition hover:bg-slate-100"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="px-5 py-4">
+              {auditLogs.length === 0 ? (
+                <p className="text-sm text-slate-500 text-center py-8">No audit records found.</p>
+              ) : (
+                <table className="w-full text-sm border-collapse divide-y divide-slate-100">
+                  <thead>
+                    <tr className="border-b border-slate-100 bg-slate-50 text-left">
+                      <th className="px-3 py-2 text-xs font-semibold text-slate-500 uppercase">Action</th>
+                      <th className="px-3 py-2 text-xs font-semibold text-slate-500 uppercase">Actor</th>
+                      <th className="px-3 py-2 text-xs font-semibold text-slate-500 uppercase">Timestamp</th>
+                      <th className="px-3 py-2 text-xs font-semibold text-slate-500 uppercase text-right">Details</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {auditLogs.map((log, i) => (
+                      <tr key={i} className="hover:bg-slate-50">
+                        <td className="px-3 py-2 text-slate-700">{log.action ?? '—'}</td>
+                        <td className="px-3 py-2 text-slate-500">{log.actor ?? 'system'}</td>
+                        <td className="px-3 py-2 text-slate-500 whitespace-nowrap">{log.createdAt ?? '—'}</td>
+                        <td className="px-3 py-2 text-right">
+                          <pre className="text-xs text-slate-500 wrap-break-word">{JSON.stringify(log.details ?? {}, null, 2)}</pre>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+            <div className="sticky bottom-0 flex items-center justify-end gap-2 border-t border-slate-100 bg-white px-5 py-4">
+              <button
+                onClick={() => setAuditOpen(false)}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Discrepancy reporting dialog */}
+      {discrepancyEntry && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            className="absolute inset-0 bg-black/40 backdrop-blur-sm"
+            onClick={() => setDiscrepancyEntry(null)}
+          />
+          <div className="relative w-full max-w-md rounded-xl border border-slate-200 bg-white shadow-2xl">
+            <div className="p-5">
+              <h3 className="text-base font-bold text-slate-900">Report Accounting Discrepancy</h3>
+              <p className="mt-1 text-sm text-slate-500">
+                Entry {discrepancyEntry.reference} — {discrepancyEntry.accountCode}
+              </p>
+              <textarea
+                className="mt-3 block w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:ring-2 focus:ring-violet-200 focus:outline-none"
+                rows={4}
+                placeholder="Describe the discrepancy…"
+              />
+            </div>
+            <div className="flex items-center justify-end gap-2 border-t border-slate-100 px-5 py-4">
+              <button
+                onClick={() => setDiscrepancyEntry(null)}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                disabled
+                className="rounded-lg bg-violet-600 px-3 py-1.5 text-sm font-medium text-white transition hover:bg-violet-700 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                Submit report
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -585,15 +701,46 @@ function EntryActionMenu({
   onOpenDetail: (entry: LedgerEntryRow) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [auditLogs, setAuditLogs] = useState<Array<{ action?: string; actor?: string; createdAt?: string; details?: Record<string, unknown> }>>([]);
+  const [auditOpen, setAuditOpen] = useState(false);
+  const [discrepancyEntry, setDiscrepancyEntry] = useState<LedgerEntryRow | null>(null);
 
   const actions = [
     { label: 'View entry details', icon: Eye, onClick: () => { onOpenDetail(entry); setOpen(false); } },
     { label: 'View related transaction', icon: FileText, href: `/finance/transactions/${entry.transactionId}` },
     { label: 'View account details', icon: Landmark, href: `/finance/ledger?account=${entry.accountCode}` },
     { label: 'View linked debit/credit entries', icon: Scale, onClick: () => { onOpenDetail(entry); setOpen(false); } },
-    { label: 'View audit history', icon: FileBarChart, onClick: () => { setOpen(false); alert('Audit history coming soon.'); } },
-    { label: 'Export ledger entry', icon: Download, onClick: () => { setOpen(false); alert('Export coming soon.'); } },
-    { label: 'Report accounting discrepancy', icon: AlertTriangle, onClick: () => { setOpen(false); alert('Discrepancy reporting coming soon.'); } },
+    { label: 'View audit history', icon: FileBarChart, onClick: async () => {
+        setOpen(false);
+        const at = useAuthStore.getState().accessToken;
+        const logs = await listAuditLogs({ entityType: 'LedgerEntry', entityId: entry.transactionId, limit: 50 }, at);
+        setAuditLogs(logs.data ?? []);
+        setAuditOpen(true);
+      } },
+    { label: 'Export ledger entry', icon: Download, onClick: () => {
+        setOpen(false);
+        const csv = [
+          ['Field','Value'].join(','),
+          ['Transaction ID',entry.transactionId].join(','),
+          ['Account Code',entry.accountCode].join(','),
+          ['Account Name',entry.accountName].join(','),
+          ['Debit',(entry.debit ?? 0).toString()].join(','),
+          ['Credit',(entry.credit ?? 0).toString()].join(','),
+          ['Balance',(entry.balance ?? 0).toString()].join(','),
+          ['Date',entry.date].join(','),
+          ['Reference',entry.reference].join(','),
+          ['Memo',entry.memo ?? ''].join(','),
+        ].join('\n');
+        const blob = new Blob([csv], { type: 'text/csv' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = `ledger-entry-${entry.transactionId}.csv`; a.click();
+        URL.revokeObjectURL(url);
+      } },
+    { label: 'Report accounting discrepancy', icon: AlertTriangle, onClick: () => {
+        setOpen(false);
+        setDiscrepancyEntry(entry);
+      } },
   ];
 
   return (
@@ -629,6 +776,103 @@ function EntryActionMenu({
               )}
             </div>
           ))}
+        </div>
+      )}
+
+      {/* Audit history modal */}
+      {auditOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            className="absolute inset-0 bg-black/40 backdrop-blur-sm"
+            onClick={() => setAuditOpen(false)}
+          />
+          <div className="relative w-full max-w-3xl max-h-[80vh] overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-2xl">
+            <div className="sticky top-0 flex items-center justify-between border-b border-slate-100 bg-white px-5 py-4">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Audit History</h3>
+                <p className="text-xs text-slate-500 font-mono">{entry.reference}</p>
+              </div>
+              <button
+                onClick={() => setAuditOpen(false)}
+                className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 transition hover:bg-slate-100"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="px-5 py-4">
+              {auditLogs.length === 0 ? (
+                <p className="text-sm text-slate-500 text-center py-8">No audit records found.</p>
+              ) : (
+                <table className="w-full text-sm border-collapse divide-y divide-slate-100">
+                  <thead>
+                    <tr className="border-b border-slate-100 bg-slate-50 text-left">
+                      <th className="px-3 py-2 text-xs font-semibold text-slate-500 uppercase">Action</th>
+                      <th className="px-3 py-2 text-xs font-semibold text-slate-500 uppercase">Actor</th>
+                      <th className="px-3 py-2 text-xs font-semibold text-slate-500 uppercase">Timestamp</th>
+                      <th className="px-3 py-2 text-xs font-semibold text-slate-500 uppercase text-right">Details</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {auditLogs.map((log, i) => (
+                      <tr key={i} className="hover:bg-slate-50">
+                        <td className="px-3 py-2 text-slate-700">{log.action ?? '—'}</td>
+                        <td className="px-3 py-2 text-slate-500">{log.actor ?? 'system'}</td>
+                        <td className="px-3 py-2 text-slate-500 whitespace-nowrap">{log.createdAt ?? '—'}</td>
+                        <td className="px-3 py-2 text-right">
+                          <pre className="text-xs text-slate-500 wrap-break-word">{JSON.stringify(log.details ?? {}, null, 2)}</pre>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+            <div className="sticky bottom-0 flex items-center justify-end gap-2 border-t border-slate-100 bg-white px-5 py-4">
+              <button
+                onClick={() => setAuditOpen(false)}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Discrepancy reporting dialog */}
+      {discrepancyEntry && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            className="absolute inset-0 bg-black/40 backdrop-blur-sm"
+            onClick={() => setDiscrepancyEntry(null)}
+          />
+          <div className="relative w-full max-w-md rounded-xl border border-slate-200 bg-white shadow-2xl">
+            <div className="p-5">
+              <h3 className="text-base font-bold text-slate-900">Report Accounting Discrepancy</h3>
+              <p className="mt-1 text-sm text-slate-500">
+                Entry {discrepancyEntry.reference} — {discrepancyEntry.accountCode}
+              </p>
+              <textarea
+                className="mt-3 block w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:ring-2 focus:ring-violet-200 focus:outline-none"
+                rows={4}
+                placeholder="Describe the discrepancy…"
+              />
+            </div>
+            <div className="flex items-center justify-end gap-2 border-t border-slate-100 px-5 py-4">
+              <button
+                onClick={() => setDiscrepancyEntry(null)}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                disabled
+                className="rounded-lg bg-violet-600 px-3 py-1.5 text-sm font-medium text-white transition hover:bg-violet-700 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                Submit report
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

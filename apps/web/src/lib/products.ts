@@ -1,6 +1,9 @@
-import type { ProductListResponse, StorefrontProduct } from './types';
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3002';
+import { api, ApiError } from './api';
+import type {
+  ProductListResponse,
+  StorefrontProduct,
+} from './types';
 
 export interface ProductQuery {
   featured?: boolean;
@@ -9,38 +12,8 @@ export interface ProductQuery {
   page?: number;
   category?: string;
   search?: string;
-}
-
-export async function getProducts(query: ProductQuery = {}): Promise<ProductListResponse> {
-  const params = new URLSearchParams();
-  if (query.featured !== undefined) params.set('featured', String(query.featured));
-  if (query.sort) params.set('sort', query.sort);
-  if (query.limit) params.set('limit', String(query.limit));
-  if (query.page) params.set('page', String(query.page));
-  if (query.category) params.set('category', query.category);
-  if (query.search) params.set('search', query.search);
-
-  const res = await fetch(`${API_BASE_URL}/products?${params.toString()}`, {
-    // Revalidate periodically rather than caching forever or refetching every request
-    next: { revalidate: 60 },
-  });
-
-  if (!res.ok) {
-    throw new Error('Failed to fetch products');
-  }
-
-  const body = await res.json();
-  return body.data as ProductListResponse;
-}
-
-export async function getProductBySlug(slug: string): Promise<StorefrontProduct | null> {
-  const res = await fetch(`${API_BASE_URL}/products/${slug}`, {
-    next: { revalidate: 60 },
-  });
-  if (res.status === 404) return null;
-  if (!res.ok) throw new Error('Failed to fetch product');
-  const body = await res.json();
-  return body.data as StorefrontProduct;
+  minPrice?: number;
+  maxPrice?: number;
 }
 
 export interface ProductVariantOption {
@@ -54,11 +27,95 @@ export interface ProductVariantOption {
   isActive: boolean;
 }
 
-export async function getProductVariants(productId: string): Promise<ProductVariantOption[]> {
-  const res = await fetch(`${API_BASE_URL}/product-variants/product/${productId}`, {
-    next: { revalidate: 60 },
-  });
-  if (!res.ok) return [];
-  const body = await res.json();
-  return body.data as ProductVariantOption[];
+export async function fetchProducts(
+  params: ProductQuery = {},
+): Promise<ProductListResponse> {
+  const searchParams = new URLSearchParams();
+
+  if (params.featured !== undefined) {
+    searchParams.set('featured', String(params.featured));
+  }
+
+  if (params.page !== undefined) {
+    searchParams.set('page', String(params.page));
+  }
+
+  if (params.limit !== undefined) {
+    searchParams.set('limit', String(params.limit));
+  }
+
+  if (params.category) {
+    searchParams.set('category', params.category);
+  }
+
+  if (params.search) {
+    searchParams.set('search', params.search);
+  }
+
+  if (params.sort) {
+    searchParams.set('sort', params.sort);
+  }
+
+  if (params.minPrice !== undefined) {
+    searchParams.set('minPrice', String(params.minPrice));
+  }
+
+  if (params.maxPrice !== undefined) {
+    searchParams.set('maxPrice', String(params.maxPrice));
+  }
+
+  const query = searchParams.toString();
+
+  return api.get<ProductListResponse>(
+    `/products${query ? `?${query}` : ''}`,
+  );
+}
+
+export async function fetchProduct(
+  slug: string,
+): Promise<StorefrontProduct | null> {
+  try {
+    return await api.get<StorefrontProduct>(
+      `/products/${encodeURIComponent(slug)}`,
+    );
+  } catch (error) {
+    if (error instanceof ApiError && error.statusCode === 404) {
+      return null;
+    }
+
+    throw error;
+  }
+}
+
+export async function fetchProductVariants(
+  productId: string,
+): Promise<ProductVariantOption[]> {
+  try {
+    return await api.get<ProductVariantOption[]>(
+      `/product-variants/product/${encodeURIComponent(productId)}`,
+    );
+  } catch (error) {
+    if (error instanceof ApiError && error.statusCode === 404) {
+      return [];
+    }
+
+    throw error;
+  }
+}
+
+// Re-export legacy names for backward compatibility with Web components
+// that import getProducts, getProductVariants, getProductBySlug.
+export const getProducts = fetchProducts;
+export const getProductVariants = fetchProductVariants;
+
+/** Fetches a single product by slug via the API. */
+export async function getProductBySlug(slug: string): Promise<StorefrontProduct | null> {
+  try {
+    return await fetchProduct(slug);
+  } catch (error) {
+    if (error instanceof ApiError && error.statusCode === 404) {
+      return null;
+    }
+    throw error;
+  }
 }

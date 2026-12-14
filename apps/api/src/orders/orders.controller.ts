@@ -6,6 +6,7 @@ import {
   HttpCode,
   Param,
   Post,
+  Query,
   Req,
   Request,
   UnauthorizedException,
@@ -20,6 +21,8 @@ import { OrdersService } from './orders.service';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { UpdateOrderAddressDto } from './dto/update-order-address.dto';
+import { Roles } from '../auth/roles.decorator';
+import { RolesGuard } from '../auth/guards/roles.guard';
 
 interface AuthenticatedRequest extends ExpressRequest {
   user: { id: string; email: string; role: string };
@@ -83,6 +86,18 @@ export class OrdersController {
   @Get(':id')
   findOne(@Req() req: AuthenticatedRequest, @Param('id') id: string) {
     return this.ordersService.findOne(req.user.id, id);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMIN', 'SUPER_ADMIN')
+  @Get('admin')
+  adminFindAll(
+    @Req() req: AuthenticatedRequest,
+    @Query('status') status?: string,
+    @Query('page') page = 1,
+    @Query('limit') limit = 20,
+  ) {
+    return this.ordersService.adminFindAll(status, Number(page), Number(limit));
   }
 
   @Post('webhook/paystack')

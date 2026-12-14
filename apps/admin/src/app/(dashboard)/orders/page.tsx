@@ -16,16 +16,53 @@ export default function AdminOrdersPage() {
   const accessToken = useAuthStore((s) => s.accessToken);
   const [orders, setOrders] = useState<Order[]>([]);
   const [filter, setFilter] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  
+    useEffect(() => {
+    if (!accessToken) return;
 
-  useEffect(() => {
     getAdminOrders({ status: filter || undefined }, accessToken)
-      .then((res) => setOrders(res.data))
-      .catch(() => {});
+      .then((res) => {
+        setOrders(res.data);
+        setLoading(false);
+        setError(null);
+      })
+      .catch((err) => {
+        setError(err instanceof Error ? err.message : 'Failed to load orders');
+        setLoading(false);
+      });
   }, [accessToken, filter]);
 
   async function handleStatusChange(orderId: string, status: string) {
     const updated = await updateAdminOrderStatus(orderId, status, accessToken);
     setOrders((prev) => prev.map((o) => (o.id === orderId ? updated : o)));
+  }
+
+  if (loading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center text-slate-500">
+        <div className="flex flex-col items-center gap-3">
+          <div className="h-8 w-8 animate-spin rounded-full border-2 border-slate-200 border-t-violet-600" />
+          <p className="text-sm">Loading orders…</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="rounded-2xl border border-red-200 bg-red-50 p-8 text-center">
+        <p className="text-sm font-medium text-red-800">Failed to load orders</p>
+        <p className="mt-1 text-xs text-red-600">{error}</p>
+        <button
+          onClick={() => setError(null)}
+          className="mt-4 rounded-lg bg-red-600 px-4 py-2 text-xs font-medium text-white hover:bg-red-700"
+        >
+          Try again
+        </button>
+      </div>
+    );
   }
 
   return (
@@ -44,6 +81,11 @@ export default function AdminOrdersPage() {
         </select>
       </div>
 
+      {orders.length === 0 ? (
+        <div className="mt-6 rounded-2xl border border-line bg-white p-12 text-center">
+          <p className="text-sm text-ink/50">No orders found</p>
+        </div>
+      ) : (
       <div className="mt-6 overflow-x-auto rounded-2xl border border-line bg-white">
         <table className="w-full text-sm">
           <thead>
@@ -83,6 +125,7 @@ export default function AdminOrdersPage() {
           </tbody>
         </table>
       </div>
+      )}
     </div>
   );
 }

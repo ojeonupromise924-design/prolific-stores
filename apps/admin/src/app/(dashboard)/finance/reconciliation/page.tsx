@@ -231,15 +231,28 @@ export default function ReconciliationPage() {
   const [imports, setImports] = useState<StatementImportRow[]>([]);
   const [page, setPage] = useState(1);
   const [pageLoading, setPageLoading] = useState(false);
+  const [dateRange, setDateRange] = useState('30');
 
   const store = useAuthStore();
   const accessToken = store?.accessToken ?? null;
 
-      const fetchData = useCallback(
+      function rangeDates(value: string): { startDate?: string; endDate?: string } {
+    if (value === 'all') return {};
+    const now = new Date();
+    const start = new Date(now);
+    if (value === '7') start.setDate(now.getDate() - 7);
+    else if (value === '30') start.setDate(now.getDate() - 30);
+    else if (value === '90') start.setDate(now.getDate() - 90);
+    else return {};
+    return { startDate: start.toISOString().slice(0, 10) };
+  }
+
+  const fetchData = useCallback(
     async (pageNum = 1, status = 'all', query = '') => {
       if (!accessToken) return;
       setPageLoading(true);
       try {
+        const { startDate, endDate } = rangeDates(dateRange);
         const [latestRes, recordsRes, runsRes, importsRes, staffRes] = await Promise.all([
           getReconciliationLatest(accessToken),
           listReconciliationRecords(
@@ -248,6 +261,8 @@ export default function ReconciliationPage() {
               limit: 20,
               status: status !== 'all' ? status : undefined,
               search: query || undefined,
+              startDate,
+              endDate,
             },
             accessToken,
           ),
@@ -269,8 +284,21 @@ export default function ReconciliationPage() {
         setPageLoading(false);
       }
     },
-    [accessToken],
+    [accessToken, dateRange],
   );
+
+   // Re-fetch when dateRange changes
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void fetchData(1, activeTab, search);
+  }, [dateRange, activeTab, search, fetchData]);
+
+  // Initial load only
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void fetchData(1, 'all', '');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accessToken]);
 
   // Initial load only. Chip clicks and search call fetchData directly with
   // the new filter values, so this must not depend on activeTab/search.
@@ -484,12 +512,17 @@ export default function ReconciliationPage() {
           </p>
         </div>
         <div className="flex items-center gap-3">
-          <select className="bg-white border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-700 focus:ring-2 focus:ring-purple-500 outline-none">
-            <option>Last 30 days</option>
-            <option>Last 7 days</option>
-            <option>Last 90 days</option>
-            <option>Custom range</option>
-          </select>
+         <select
+          value={dateRange}
+          onChange={(e) => setDateRange(e.target.value)}
+          className="bg-white border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-700 focus:ring-2 focus:ring-purple-500 outline-none"
+         >
+          <option value="7">Last 7 days</option>
+          <option value="30">Last 30 days</option>
+          <option value="90">Last 90 days</option>
+          <option value="all">All time</option>
+          <option value="custom">Custom range</option>
+        </select>
           <button onClick={() => setModal({ type: 'import' })} className="flex items-center gap-2 bg-white border border-gray-200 rounded-lg px-4 py-2 text-sm text-gray-700 hover:bg-gray-50 transition-colors">
             <Send size={16} strokeWidth={2} />
             Import Statement

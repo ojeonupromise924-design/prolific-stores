@@ -13,6 +13,7 @@ import {
   CircleDollarSign, CreditCard, Wallet as WalletIcon, List, TrendingUp,
   AlertCircle, ChevronDown, RefreshCw, Clock, Eye, AlertTriangle,
   PieChart as PieChartIcon, BarChart2 as BarChartIcon,
+  CheckCircle2,
 } from 'lucide-react';
 
 import {
@@ -42,6 +43,7 @@ const DATE_RANGES = [
   { label: 'Last 7 days', days: 7 },
   { label: 'Last 30 days', days: 30 },
   { label: 'Last 90 days', days: 90 },
+  { label: 'All time', days: null },
 ];
 
 // ── KPI cards ─────────────────────────────────────────────────────
@@ -143,16 +145,19 @@ type RecentTx = {
 function mapRecentTransactions(data: unknown[]): RecentTx[] {
   return data.map((tx: unknown) => {
     const t = tx as {
-      reference?: string; createdAt?: string; type?: string; total?: number;
-      status?: string; order?: { user?: { firstName?: string; lastName?: string } };
+      reference?: string; createdAt?: string; type?: string; status?: string;
+      order?: { user?: { firstName?: string; lastName?: string } };
       financialAccount?: { code?: string; name?: string };
+      ledgerEntries?: Array<{ debit?: number | string; credit?: number | string }>;
     };
+    const debits = (t.ledgerEntries ?? []).reduce((s, e) => s + Number(e.debit ?? 0), 0);
+    const credits = (t.ledgerEntries ?? []).reduce((s, e) => s + Number(e.credit ?? 0), 0);
     return {
       createdAt: t.createdAt ?? '—',
       reference: t.reference ?? '—',
       type: t.type ?? 'Transaction',
       relatedParty: t.order?.user ? `${t.order.user.firstName ?? ''} ${t.order.user.lastName ?? ''}`.trim() : (t.financialAccount?.name ?? '—'),
-      amount: t.total ?? 0,
+      amount: Math.max(debits, credits),
       status: t.status ?? 'Completed',
     };
   });
@@ -170,16 +175,16 @@ export default function FinanceOverviewPage() {
   const [settlements, setSettlements] = useState<any[]>([]);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [payouts, setPayouts] = useState<any[]>([]);
-  const [range, setRange] = useState(DATE_RANGES[1]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [range, setRange] = useState(DATE_RANGES[0]);
 
   const load = useCallback(async () => {
     if (!accessToken) return;
     try {
       const [dash, ts, rec, tx, sett, pay] = await Promise.all([
         getFinanceDashboard(accessToken),
-        getFinanceTimeseries(range.days, accessToken),
+        getFinanceTimeseries(range.days ?? 365 * 10, accessToken),
         getReconciliationLatest(accessToken),
         listFinanceTransactions({ page: 1, limit: 10 }, accessToken),
         listSettlements({ page: 1, limit: 10 }, accessToken),
@@ -267,17 +272,17 @@ export default function FinanceOverviewPage() {
         <div className="flex items-center gap-3">
           <div className="relative">
             <select
-              value={range.days}
-              onChange={(e) => {
-                const selected = DATE_RANGES.find((r) => r.days === Number(e.target.value));
-                if (selected) setRange(selected);
-              }}
-              className="appearance-none rounded-lg border border-slate-200 bg-white px-3 py-1.5 pr-8 text-sm text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-violet-200"
-            >
-              {DATE_RANGES.map((r) => (
-                <option key={r.days} value={r.days}>{r.label}</option>
-              ))}
-            </select>
+                  value={range.days ?? 'all'}
+                  onChange={(e) => {
+                    const selected = DATE_RANGES.find((r) => String(r.days ?? 'all') === e.target.value);
+                    if (selected) setRange(selected);
+                  }}
+                  className="..."
+                 >
+                 {DATE_RANGES.map((r) => (
+                    <option key={r.label} value={r.days ?? 'all'}>{r.label}</option>
+                  ))}
+                </select>
             <ChevronDown size={14} className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-slate-400" />
           </div>
           <button
@@ -544,38 +549,67 @@ export default function FinanceOverviewPage() {
           </Link>
         </div>
 
-        {/* Finance Alerts */}
+                {/* Finance Alerts */}
         <div className="lg:col-span-1 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
           <h2 className="text-sm font-bold text-slate-900 mb-3 flex items-center gap-1">
             <AlertTriangle size={16} className="text-amber-600" />
             Finance Alerts
           </h2>
           <div className="space-y-3">
-            <div className="flex items-start gap-2 py-2 border border-red-50 bg-red-50 rounded-lg">
-              <div className="mt-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-red-100">
-                <AlertTriangle size={12} strokeWidth={2} className="text-red-600" />
+            {/* Reconciliation exceptions — real from API */}
+            {reconciliation?.unmatched && reconciliation.unmatched > 0 ? (
+              <div className="flex items-start gap-2 py-2 border border-red-50 bg-red-50 rounded-lg">
+                <div className="mt-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-red-100">
+                  <AlertTriangle size={12} strokeWidth={2} className="text-red-600" />
+                </div>
+                <div className="text-sm">
+                  <p className="text-slate-900 font-medium">{reconciliation.unmatched} Reconciliation exception{(reconciliation.unmatched === 1 ? '' : 's')}</p>
+                  <p className="text-[11px] text-red-600">Need review</p>
+                </div>
               </div>
-              <div className="text-sm">
-                <p className="text-slate-900 font-medium">3 Reconciliation exceptions</p>
-                <p className="text-[11px] text-red-600">Need review</p>
+            ) : (
+              <div className="flex items-start gap-2 py-2 border border-green-50 bg-green-50 rounded-lg">
+                <div className="mt-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-green-100">
+                  <CheckCircle2 size={12} strokeWidth={2} className="text-green-600" />
+                </div>
+                <div className="text-sm">
+                  <p className="text-slate-900 font-medium">No reconciliation exceptions</p>
+                  <p className="text-[11px] text-green-600">All clear</p>
+                </div>
               </div>
-            </div>
-            <div className="flex items-start gap-2 py-2 border border-amber-50 bg-amber-50 rounded-lg">
-              <div className="mt-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-amber-100">
-                <Clock size={12} strokeWidth={2} className="text-amber-600" />
+            )}
+
+            {/* Payouts processing — real from API */}
+            {payouts.length > 0 ? (
+              <div className="flex items-start gap-2 py-2 border border-amber-50 bg-amber-50 rounded-lg">
+                <div className="mt-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-amber-100">
+                  <Clock size={12} strokeWidth={2} className="text-amber-600" />
+                </div>
+                <div className="text-sm">
+                  <p className="text-slate-900 font-medium">{payouts.length} Payout{(payouts.length === 1 ? '' : 's')} processing</p>
+                  <p className="text-[11px] text-amber-600">Pending completion</p>
+                </div>
               </div>
-              <div className="text-sm">
-                <p className="text-slate-900 font-medium">2 Payouts processing</p>
-                <p className="text-[11px] text-amber-600">longer than expected</p>
+            ) : (
+              <div className="flex items-start gap-2 py-2 border border-green-50 bg-green-50 rounded-lg">
+                <div className="mt-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-green-100">
+                  <CheckCircle2 size={12} strokeWidth={2} className="text-green-600" />
+                </div>
+                <div className="text-sm">
+                  <p className="text-slate-900 font-medium">No payouts processing</p>
+                  <p className="text-[11px] text-green-600">All settled</p>
+                </div>
               </div>
-            </div>
+            )}
+
+            {/* Seller settlement — real from API */}
             <div className="flex items-start gap-2 py-2 border border-blue-50 bg-blue-50 rounded-lg">
               <div className="mt-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-blue-100">
-                <Eye size={12} strokeWidth={2} className="text-blue-600" />
+                <WalletIcon size={12} strokeWidth={2} className="text-blue-600" />
               </div>
               <div className="text-sm">
-                <p className="text-slate-900 font-medium">1 Seller settlement</p>
-                <p className="text-[11px] text-blue-600">on hold</p>
+                <p className="text-slate-900 font-medium">{settlements.length} Seller settlement{(settlements.length === 1 ? '' : 's')} on hold</p>
+                <p className="text-[11px] text-blue-600">Awaiting release</p>
               </div>
             </div>
           </div>

@@ -17,8 +17,11 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { OrdersModule } from './orders/orders.module';
 import { WishlistModule } from './wishlist/wishlist.module';
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
-import { APP_GUARD } from '@nestjs/core';
 import { ReviewsModule } from './reviews/reviews.module';
+import { LoggerModule } from 'nestjs-pino';
+import { buildLoggerParams } from './common/logger/logger.config';
+import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 
 // The money layer. Each of these is its own module so the dependency
 // graph stays acyclic: FinanceModule is the base (the ledger), and the
@@ -30,9 +33,13 @@ import { PayoutModule } from './finance/payouts/payout.module';
 import { RefundModule } from './finance/refunds/refund.module';
 import { ReconciliationModule } from './finance/reconciliation/reconciliation.module';
 import { ReportsModule } from './finance/reports/reports.module';
+import { AppLoggerModule } from './common/logger/logger.module';
+import { DatabaseBackupModule } from './common/backup/database-backup.module';
 
 @Module({
   imports: [
+    LoggerModule.forRoot(buildLoggerParams()),
+    AppLoggerModule,
     ThrottlerModule.forRoot([
       {
         ttl: 60000, // 1 minute
@@ -56,6 +63,7 @@ import { ReportsModule } from './finance/reports/reports.module';
     WishlistModule,
     ReviewsModule,
 
+    DatabaseBackupModule,
     FinanceModule,
     WalletModule,
     AuditModule,
@@ -71,6 +79,10 @@ import { ReportsModule } from './finance/reports/reports.module';
     {
       provide: APP_GUARD,
       useClass: ThrottlerGuard,
+    },
+    {
+      provide: APP_FILTER,
+      useClass: HttpExceptionFilter,
     },
     AppService,
   ],

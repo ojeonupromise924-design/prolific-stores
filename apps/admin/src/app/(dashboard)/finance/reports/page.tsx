@@ -63,6 +63,7 @@ const PERIODS = [
   { label: 'Last 7 days', days: 7 },
   { label: 'Last 30 days', days: 30 },
   { label: 'Last 90 days', days: 90 },
+  { label: 'All time', days: null },
 ];
 
 // ── Sparkline ─────────────────────────────────────────────────────
@@ -510,7 +511,7 @@ export default function ReportsPage() {
               className="appearance-none bg-white border border-gray-200 rounded-lg pl-3 pr-9 py-2 text-sm text-gray-700 outline-none focus:ring-2 focus:ring-purple-500"
             >
               {PERIODS.map((p) => (
-                <option key={p.days} value={p.days}>
+                <option key={p.label} value={p.days ?? 'all'}>
                   {p.label}
                 </option>
               ))}

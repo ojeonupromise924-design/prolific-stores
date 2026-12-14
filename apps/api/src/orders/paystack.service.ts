@@ -155,25 +155,43 @@ export class PaystackService {
     return new Decimal(0);
   }
 
+  /**
+   * Makes a request to the Paystack API with a default 30s timeout.
+   * Throws a BadRequestException (→ 400) instead of letting an unhandled
+   * fetch rejection surface as a 500.
+   */
   private async request<T>(path: string, init?: RequestInit): Promise<T> {
-    const res = await fetch(`${this.baseUrl}${path}`, {
-      ...init,
-      headers: {
-        Authorization: `Bearer ${this.secretKey}`,
-        'Content-Type': 'application/json',
-        ...(init?.headers ?? {}),
-      },
-    });
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 30000);
 
-    const body = (await res.json()) as { status: boolean; message: string };
+    try {
+      const res = await fetch(`${this.baseUrl}${path}`, {
+        ...init,
+        signal: controller.signal,
+        headers: {
+          Authorization: `Bearer ${this.secretKey}`,
+          'Content-Type': 'application/json',
+          ...(init?.headers ?? {}),
+        },
+      });
 
-    if (!res.ok || !body.status) {
-      throw new BadRequestException(
-        body.message || `Paystack request failed: ${path}`,
-      );
+      const body = (await res.json()) as { status: boolean; message: string };
+
+      if (!res.ok || !body.status) {
+        throw new BadRequestException(
+          body.message || `Paystack request failed: ${path}`,
+        );
+      }
+
+      return body as T;
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        throw new BadRequestException(`Paystack request timed out: ${path}`);
+      }
+      throw error;
+    } finally {
+      clearTimeout(timeoutId);
     }
-
-    return body as T;
   }
 
   async initializeTransaction(params: {

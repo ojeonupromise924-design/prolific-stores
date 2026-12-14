@@ -46,4 +46,11 @@ export class AdminOrdersController {
   updateStatus(@Param('id') id: string, @Body() dto: UpdateOrderStatusDto) {
     return this.ordersService.adminUpdateStatus(id, dto.status);
   }
+
+  @Get(':id')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMIN', 'SUPER_ADMIN')
+  async findAdminOne(@Param('id') id: string) {
+    return this.ordersService.findByIdForAdmin(id);
+  }
 }

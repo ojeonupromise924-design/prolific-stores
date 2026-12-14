@@ -15,7 +15,7 @@ import {
 import {
   CreditCard, HandCoins, Wallet, RotateCcw, Download, Search,
   Calendar, MoreVertical, FileText, List, User, ShoppingBag,
-  CheckCircle2, Link as LinkIcon, RotateCcw as RefreshIcon, Flag,
+  CheckCircle2, Link as LinkIcon, Flag,
   LucideIcon,
   Printer,
 } from 'lucide-react';
@@ -120,42 +120,27 @@ function ActionMenu({ tx }: { tx: FinanceTransaction }) {
   const [open, setOpen] = useState(false);
 
 
-const baseActions = [
-  { label: 'View transaction details', icon: FileText, href: `/finance/transactions/${tx.id}` },
-  { label: 'View payment receipt', icon: Printer, href: `/finance/transactions/${tx.id}/receipt` },
-  { label: 'View ledger entries', icon: List, href: '/finance/ledger' },
-  { label: 'View customer', icon: User, href: tx.order ? `/orders/${tx.order.id}` : undefined },
-  { label: 'View associated order', icon: ShoppingBag, href: tx.order ? `/orders/${tx.order.id}` : undefined },
-  { label: 'Download transaction report', icon: Download, href: '/finance/reports' },
-];
-
-
-  const typeActions: Array<{ label: string; icon: LucideIcon; href?: string; disabled?: boolean }> = [];
+  const baseActions = [
+    { label: 'View transaction details', icon: FileText, href: `/finance/transactions/${tx.id}` },
+    { label: 'View payment receipt', icon: Printer, href: `/finance/transactions/${tx.id}/receipt` },
+    { label: 'View ledger entries', icon: List, href: '/finance/ledger' },
+    { label: 'View customer', icon: User, href: tx.order ? `/orders/${tx.order.id}` : undefined },
+    { label: 'View associated order', icon: ShoppingBag, href: tx.order ? `/orders/${tx.order.id}` : undefined },
+    { label: 'Download transaction report', icon: Download, href: '/finance/reports' },
+  ];
+    const typeActions: Array<{ label: string; icon: LucideIcon; href?: string; onClick?: () => void; disabled?: boolean }> = [];
   if (tx.type === 'PAYMENT_CAPTURE') {
     typeActions.push(
       { label: 'Verify payment', icon: CheckCircle2, href: `/finance/transactions/${tx.id}/verify` },
-      { label: 'View provider reference', icon: LinkIcon },
+      { label: 'View provider reference', icon: LinkIcon, onClick: () => {
+        setOpen(false);
+        const ref = tx.reference;
+        navigator.clipboard.writeText(ref);
+        alert(`Provider reference copied: ${ref}`);
+      } },
     );
   }
-  if (tx.type === 'REFUND') {
-    typeActions.push(
-      { label: 'View refund details', icon: RotateCcw, href: `/finance/refunds` },
-      { label: 'Retry failed refund', icon: RefreshIcon, disabled: tx.status !== 'CANCELLED' },
-    );
-  }
-  if (tx.type === 'PAYOUT') {
-    typeActions.push(
-      { label: 'View payout', icon: Wallet, href: `/finance/payouts` },
-      { label: 'Retry failed payout', icon: RefreshIcon, disabled: tx.status !== 'CANCELLED' },
-    );
-  }
-  if (tx.type === 'COMMISSION') {
-    typeActions.push({ label: 'View commission calculation', icon: LinkIcon, href: '/finance/reports' });
-  }
-  if (tx.type === 'SETTLEMENT') {
-    typeActions.push({ label: 'View settlement breakdown', icon: List, href: '/finance/settlements'  });
-  }
-
+  
   const flagged = tx.status === 'PENDING' || tx.type === 'ADJUSTMENT';
   if (flagged) {
     typeActions.push({ label: 'Flag for investigation', icon: Flag });
@@ -305,9 +290,30 @@ export default function FinanceTransactionsPage() {
             </select>
             <Calendar size={14} className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-slate-400" />
           </div>
-          <button
+         <button
             type="button"
-            onClick={() => alert('Export functionality coming soon.')}
+            onClick={() => {
+              const headers = ['Date','Reference','Order','Customer','Seller','Type','Provider','Amount','Status'];
+              const rows = filtered.map((tx) => [
+                new Date(tx.createdAt).toLocaleString('en-NG'),
+                tx.reference,
+                tx.order ? `#${tx.order.id.slice(0,8)}` : '—',
+                getCustomer(tx),
+                getSeller(tx),
+                tx.type.replace(/_/g,' '),
+                getProvider(tx.type),
+                formatNaira(getAmount(tx)),
+                STATUS_CONFIG[tx.status]?.label ?? tx.status,
+              ]);
+              const csv = [headers.join(','), ...rows.map(r => r.map(c => `"${String(c).replace(/"/g,'""')}"`).join(','))].join('\n');
+              const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = `prolific-transactions-${new Date().toISOString().slice(0,10)}.csv`;
+              a.click();
+              URL.revokeObjectURL(url);
+            }}
             className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 shadow-sm transition hover:bg-slate-50"
           >
             <Download size={16} /> Export Report

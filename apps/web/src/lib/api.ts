@@ -1,6 +1,7 @@
 import type { ApiEnvelope } from './types';
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3002';
+// Base URL now includes the version prefix
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3002/api/v1';
 
 interface RequestOptions extends RequestInit {
   accessToken?: string | null;
@@ -38,31 +39,45 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   if (res.status === 401 && !skipRetry && refreshHandler) {
     const newToken = await refreshHandler();
     if (newToken) {
-      return request<T>(path, { ...options, accessToken: newToken, skipRetry: true });
+      return request(path, { ...options, accessToken: newToken, skipRetry: true });
     }
   }
 
-  const body: unknown = await res.json().catch(() => null);
+  const envelope = await res.json().catch(() => ({} as ApiEnvelope<unknown>));
 
   if (!res.ok) {
-    const errorBody = body as { message?: string; error?: string } | null;
-    const message = errorBody?.message ?? errorBody?.error ?? 'Something went wrong';
+    const message =
+      typeof envelope?.message === 'string'
+        ? envelope.message
+        : Array.isArray(envelope?.message)
+        ? envelope.message.join('; ')
+        : envelope?.error ?? `HTTP ${res.status}`;
     throw new ApiError(message, res.status);
   }
 
-  const envelope = body as ApiEnvelope<T>;
-  return envelope.data;
+  return envelope?.data as T;
 }
 
 export const api = {
-  get: <T>(path: string, accessToken?: string | null, skipRetry?: boolean) =>
-    request<T>(path, { method: 'GET', accessToken, skipRetry }),
-  post: <T>(path: string, body?: unknown, accessToken?: string | null, skipRetry?: boolean) =>
-    request<T>(path, { method: 'POST', body: body ? JSON.stringify(body) : undefined, accessToken, skipRetry }),
-  patch: <T>(path: string, body?: unknown, accessToken?: string | null, skipRetry?: boolean) =>
-    request<T>(path, { method: 'PATCH', body: body ? JSON.stringify(body) : undefined, accessToken, skipRetry }),
-  delete: <T>(path: string, accessToken?: string | null, skipRetry?: boolean) =>
-    request<T>(path, { method: 'DELETE', accessToken, skipRetry }),
+  get<T>(path: string, accessToken?: string | null): Promise<T> {
+    return request(path, { method: 'GET', accessToken });
+  },
+
+  post<T>(path: string, body: unknown, accessToken?: string | null): Promise<T> {
+    return request(path, { method: 'POST', body: JSON.stringify(body), accessToken });
+  },
+
+  patch<T>(path: string, body: unknown, accessToken?: string | null): Promise<T> {
+    return request(path, { method: 'PATCH', body: JSON.stringify(body), accessToken });
+  },
+
+  put<T>(path: string, body: unknown, accessToken?: string | null): Promise<T> {
+    return request(path, { method: 'PUT', body: JSON.stringify(body), accessToken });
+  },
+
+  delete<T>(path: string, accessToken?: string | null): Promise<T> {
+    return request(path, { method: 'DELETE', accessToken });
+  },
 };
 
 export async function uploadFile<T>(path: string, file: File, accessToken: string | null): Promise<T> {

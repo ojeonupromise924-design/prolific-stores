@@ -140,7 +140,7 @@ export default function SignupPage() {
 
       
             
-      <a  href={`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3002'}/auth/google?redirect=${encodeURIComponent(searchParams.get('redirect') || '/')}`}
+      <a  href={`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3002/api/v1'}/auth/google?redirect=${encodeURIComponent(searchParams.get('redirect') || '/')}`}
         className="flex w-full items-center justify-center gap-2.5 rounded-full border border-white/10 bg-white/5 py-3 text-sm font-medium text-white hover:bg-white/10"
       >
         <svg width="18" height="18" viewBox="0 0 18 18">

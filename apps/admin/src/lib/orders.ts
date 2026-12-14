@@ -106,3 +106,7 @@ export function updateOrderAddress(
 ) {
   return api.patch<Order>(`/orders/${id}/address`, payload, accessToken);
 }
+
+export function getAdminOrderById(id: string, accessToken: string | null) {
+  return api.get<Order>(`/orders/admin/${id}`, accessToken);
+}

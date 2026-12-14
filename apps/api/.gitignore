@@ -63,3 +63,10 @@ report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 apps/prolific_store_backup.sql
 
 /generated/prisma
+
+# Local database backups (contain full DB contents)
+backups/
+apps/api/backups/
+
+# Claude Code local settings (may contain API keys)
+.claude/settings.local.json

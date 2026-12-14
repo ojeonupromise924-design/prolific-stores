@@ -452,6 +452,18 @@ export default function WalletsPage() {
 
   const renderOverview = () => {
 
+    function monthlyBalances(tx: WalletTransaction[]): number[] {
+      const byMonth: Record<string, number[]> = {};
+      for (const t of tx) {
+        const m = new Date(t.createdAt).toISOString().slice(0, 7);
+        if (!byMonth[m]) byMonth[m] = [];
+        byMonth[m].push(toNumber(t.balanceAfter));
+      }
+      return Object.entries(byMonth)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([, v]) => v[v.length - 1]);
+   }
+
     return (
       <div className="space-y-6">
         {/* KPI Cards */}
@@ -459,47 +471,47 @@ export default function WalletsPage() {
           <KpiCard
             label="Total Customer Store Credit"
             value={formatNaira(totalBalance)}
-            change={12.5}
+            change={0}
             isPositive
             icon={Wallet}
             tone="bg-violet-100 text-violet-600"
             color="#8b5cf6"
-            points={[1200, 1800, 1500, 2200, 1900, 2400, totalBalance]}
+            points={monthlyBalances(transactions)}
           />
           <KpiCard
             label="Credits Issued"
             value={formatNaira(issued)}
-            change={8.3}
+            change={0}
             isPositive
             icon={Gift}
             tone="bg-green-100 text-green-600"
             color="#22c55e"
-            points={[800, 950, 1100, 1050, 1300, 1450, issued]}
+            points={transactions.filter((t) => t.type === 'CREDIT').map((t) => toNumber(t.amount))}
           />
           <KpiCard
             label="Credits Redeemed"
             value={formatNaira(redeemed)}
-            change={10.1}
+            change={0}
             isPositive={false}
             icon={Star}
             tone="bg-amber-100 text-amber-600"
             color="#f97316"
-            points={[600, 750, 900, 850, 1000, 1150, redeemed]}
+            points={transactions.filter((t) => t.type === 'DEBIT').map((t) => toNumber(t.amount))}
           />
           <KpiCard
             label="Active Wallet Accounts"
             value={String(walletsMeta?.total ?? 0)}
-            change={6.7}
+            change={0}
             isPositive
             icon={Users}
             tone="bg-blue-100 text-blue-600"
             color="#3b82f6"
-            points={[1, 1, 1, 1, 1, 1, walletsMeta?.total ?? 1]}
+            points={[walletsMeta?.total ?? 0]}
           />
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Wallet Balance Trend */}
+                    {/* Wallet Balance Trend */}
           <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
             <div className="flex items-center justify-between mb-6">
               <div>
@@ -523,42 +535,23 @@ export default function WalletsPage() {
               </div>
             </div>
             <div className="h-64 w-full relative">
-              <svg
-                className="w-full h-full text-violet-600"
-                viewBox="0 0 800 200"
-                preserveAspectRatio="none"
-              >
-                <defs>
-                  <linearGradient id="grad-trend" x1="0" x2="0" y1="0" y2="1">
-                    <stop offset="0%" stopColor="#8b5cf6" stopOpacity="0.2" />
-                    <stop offset="100%" stopColor="#8b5cf6" stopOpacity="0" />
-                  </linearGradient>
-                </defs>
-                <path
-                  d="M50,140 L150,110 L250,130 L350,90 L450,120 L550,100 L650,110 L750,80"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="3"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
+              {transactions.length > 0 ? (
+                <Sparkline
+                  points={monthlyBalances(transactions)}
+                  height={180}
+                  color="#8b5cf6"
                 />
-                <path
-                  d="M50,140 L150,110 L250,130 L350,90 L450,120 L550,100 L650,110 L750,80 L750,200 L50,200 Z"
-                  fill="url(#grad-trend)"
-                />
-                <text x="730" y="30" textAnchor="end" fontSize="12" fontWeight="600" fill="#4f46e5">
-                  ₦4.25M
-                </text>
-              </svg>
-              <div className="flex justify-between text-xs text-slate-500 mt-2 px-1">
-                {['Sep 10', 'Sep 14', 'Sep 18', 'Sep 22', 'Sep 26', 'Sep 30'].map((label, i) => (
-                  <span
-                    key={label}
-                    style={{ textAlign: i === 0 ? 'left' : i === 5 ? 'right' : 'center', width: '16.6%' }}
-                  >
-                    {label}
-                  </span>
-                ))}
+              ) : (
+                <div className="flex h-full items-center justify-center text-sm text-slate-400">
+                  No wallet transactions in this period.
+                </div>
+              )}
+              <div className="flex justify-between text-xs text-slate-500 mt-2 px-2">
+                <span>{transactions.length > 0 ? new Date(transactions[transactions.length - 1].createdAt).toLocaleDateString('en-NG', { month: 'short', day: 'numeric' }) : '—'}</span>
+                <span>{new Date().toLocaleDateString('en-NG', { month: 'short', day: 'numeric' })}</span>
+              </div>
+              <div className="mt-4 text-right text-sm font-bold text-slate-900">
+                Current balance: {formatNaira(totalBalance)}
               </div>
             </div>
           </div>
@@ -1261,15 +1254,16 @@ export default function WalletsPage() {
             Manage customer store credit, monitor balances and track wallet operations.
           </p>
         </div>
-        <div className="relative inline-block">
+         <div className="relative inline-block">
           <select
-            value="Last 30 days"
+            value={dateRange}
+            onChange={(e) => setDateRange(e.target.value)}
             className="appearance-none rounded-lg border border-slate-200 bg-white px-3 py-1.5 pr-8 text-sm text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-violet-200"
           >
-            <option>Last 30 days</option>
-            <option>Last 7 days</option>
-            <option>Last 90 days</option>
-            <option>Last 365 days</option>
+            <option value="7">Last 7 days</option>
+            <option value="30">Last 30 days</option>
+            <option value="90">Last 90 days</option>
+            <option value="all">All time</option>
           </select>
           <ChevronDown size={14} className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-slate-400" />
         </div>
